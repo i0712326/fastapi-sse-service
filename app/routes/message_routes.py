@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Path, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -64,7 +64,7 @@ async def stream_client_events(
                 {
                     "client_id": client_id,
                     "status": "connected",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "timestamp": datetime.now(UTC).isoformat(),
                 },
                 event="connected",
             )
@@ -79,10 +79,10 @@ async def stream_client_events(
                         queue.get(),
                         timeout=HEARTBEAT_INTERVAL_SECONDS,
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     # Named heartbeat keeps connection alive without firing eventSource.onmessage
                     yield format_sse_message(
-                        {"timestamp": datetime.now(timezone.utc).isoformat()},
+                        {"timestamp": datetime.now(UTC).isoformat()},
                         event="heartbeat",
                     )
                     continue

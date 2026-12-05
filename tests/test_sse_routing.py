@@ -63,30 +63,32 @@ class TestSSERoutingAndIsolation(unittest.TestCase):
                 received_data: list[dict],
                 heartbeats: list[dict] | None = None,
             ) -> None:
-                async with httpx.AsyncClient(timeout=None) as client:
-                    async with client.stream(
+                async with (
+                    httpx.AsyncClient(timeout=None) as client,
+                    client.stream(
                         "GET", f"{self.base_url}/api/events/{client_id}"
-                    ) as response:
-                        self.assertEqual(response.status_code, 200)
-                        self.assertIn(
-                            "text/event-stream", response.headers["content-type"]
-                        )
+                    ) as response,
+                ):
+                    self.assertEqual(response.status_code, 200)
+                    self.assertIn(
+                        "text/event-stream", response.headers["content-type"]
+                    )
 
-                        current_event: str | None = None
-                        async for line in response.aiter_lines():
-                            if line.startswith("event:"):
-                                current_event = line.split(":", 1)[1].strip()
-                            elif line.startswith("data:"):
-                                payload = json.loads(line.split(":", 1)[1].strip())
-                                if current_event == "connected":
-                                    ready_event.set()
-                                elif current_event == "heartbeat":
-                                    if heartbeats is not None:
-                                        heartbeats.append(payload)
-                                elif current_event is None:
-                                    received_data.append(payload)
-                            elif line == "":
-                                current_event = None
+                    current_event: str | None = None
+                    async for line in response.aiter_lines():
+                        if line.startswith("event:"):
+                            current_event = line.split(":", 1)[1].strip()
+                        elif line.startswith("data:"):
+                            payload = json.loads(line.split(":", 1)[1].strip())
+                            if current_event == "connected":
+                                ready_event.set()
+                            elif current_event == "heartbeat":
+                                if heartbeats is not None:
+                                    heartbeats.append(payload)
+                            elif current_event is None:
+                                received_data.append(payload)
+                        elif line == "":
+                            current_event = None
 
             task_a = asyncio.create_task(
                 consume_sse("client-001", a_connected, client_a_messages)
