@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FastAPI SSE Client Demo</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --success: #22c55e;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 2rem;
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      display: grid;
+      gap: 1.5rem;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+    }
+    h1, h2 { margin-top: 0; }
+    h1 { font-size: 1.5rem; }
+    h2 { font-size: 1.1rem; color: var(--accent); }
+    .row {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    input, textarea, button {
+      font: inherit;
+      padding: 0.55rem 0.85rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #0b1120;
+      color: var(--text);
+    }
+    input { flex: 1; min-width: 180px; }
+    textarea {
+      width: 100%;
+      min-height: 85px;
+      font-family: ui-monospace, monospace;
+      margin-top: 0.5rem;
+    }
+    button {
+      cursor: pointer;
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 600;
+      border: none;
+    }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.25rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      background: #334155;
+    }
+    .badge.connected { background: rgba(34, 197, 94, 0.2); color: var(--success); }
+    .badge.disconnected { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
+    #log {
+      list-style: none;
+      padding: 0;
+      margin: 0.75rem 0 0;
+      max-height: 320px;
+      overflow-y: auto;
+      display: grid;
+      gap: 0.5rem;
+    }
+    #log li {
+      background: #0b1120;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.6rem 0.85rem;
+      font-family: ui-monospace, monospace;
+      font-size: 0.88rem;
+      white-space: pre-wrap;
+    }
+    .meta { color: var(--muted); font-size: 0.82rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <h1>FastAPI Client-Targeted SSE Receiver</h1>
+        <span id="statusBadge" class="badge disconnected">Disconnected</span>
+      </div>
+
+      <div class="row" style="margin-top: 0.75rem;">
+        <input id="serverUrl" type="text" value="http://localhost:8000" aria-label="Backend Base URL" />
+        <input id="clientIdInput" type="text" value="client-001" placeholder="Enter client_id (e.g. client-001)" />
+        <button id="connectBtn">Connect SSE</button>
+        <button id="disconnectBtn" class="secondary" disabled>Disconnect</button>
+      </div>
+      <p class="meta" id="heartbeatInfo" style="margin: 0.6rem 0 0;">
+        Last heartbeat: —
+      </p>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <h2 style="margin: 0;">Received Messages</h2>
+        <button id="clearBtn" class="secondary">Clear Log</button>
+      </div>
+      <ul id="log"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Quick POST /api/send-data Tester</h2>
+      <div class="row">
+        <input id="targetClientInput" type="text" value="client-001" placeholder="Target client_id" />
+        <button id="sendBtn">Send POST Payload</button>
+      </div>
+      <textarea id="payloadInput">{
+  "message": "Hello Client"
+}</textarea>
+      <p class="meta" id="sendResult" style="margin: 0.5rem 0 0;"></p>
+    </div>
+  </div>
+
+  <script>
+    let eventSource = null;
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("client_id")) {
+      document.getElementById("clientIdInput").value = params.get("client_id");
+      document.getElementById("targetClientInput").value = params.get("client_id");
+    }
+
+    const statusBadge = document.getElementById("statusBadge");
+    const heartbeatInfo = document.getElementById("heartbeatInfo");
+    const logList = document.getElementById("log");
+    const connectBtn = document.getElementById("connectBtn");
+    const disconnectBtn = document.getElementById("disconnectBtn");
+
+    function appendLog(label, payload) {
+      const item = document.createElement("li");
+      const timestamp = new Date().toLocaleTimeString();
+      item.textContent = `[${timestamp}] ${label}: ${JSON.stringify(payload, null, 2)}`;
+      logList.prepend(item);
+    }
+
+    function setConnectedUI(isConnected, labelText) {
+      statusBadge.textContent = labelText;
+      statusBadge.className = `badge ${isConnected ? "connected" : "disconnected"}`;
+      connectBtn.disabled = isConnected;
+      disconnectBtn.disabled = !isConnected;
+    }
+
+    function connectSSE() {
+      if (eventSource) {
+        eventSource.close();
+      }
+
+      const baseUrl = document.getElementById("serverUrl").value.replace(/\/+$/, "");
+      const clientId = document.getElementById("clientIdInput").value.trim();
+      if (!clientId) {
+        alert("Please enter a valid client_id.");
+        return;
+      }
+
+      const sseUrl = `${baseUrl}/api/events/${encodeURIComponent(clientId)}`;
+      eventSource = new EventSource(sseUrl);
+
+      // Standard unnamed SSE data frames from POST /api/send-data
+      eventSource.onmessage = function (event) {
+        const data = JSON.parse(event.data);
+        console.log("Received:", data);
+        appendLog("MESSAGE", data);
+      };
+
+      // Named server confirmation event on initial stream setup
+      eventSource.addEventListener("connected", function (event) {
+        const info = JSON.parse(event.data);
+        setConnectedUI(true, `Connected (${info.client_id})`);
+        appendLog("SYSTEM", info);
+      });
+
+      // Named periodic keep-alive event
+      eventSource.addEventListener("heartbeat", function (event) {
+        const beat = JSON.parse(event.data);
+        heartbeatInfo.textContent = `Last heartbeat: ${beat.timestamp}`;
+      });
+
+      eventSource.onerror = function (error) {
+        console.error("SSE connection error:", error);
+        if (eventSource && eventSource.readyState === EventSource.CONNECTING) {
+          setConnectedUI(false, "Reconnecting...");
+        } else {
+          setConnectedUI(false, "Disconnected");
+        }
+      };
+    }
+
+    function disconnectSSE() {
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      setConnectedUI(false, "Disconnected");
+      appendLog("SYSTEM", { status: "closed_by_client" });
+    }
+
+    async function sendTestData() {
+      const baseUrl = document.getElementById("serverUrl").value.replace(/\/+$/, "");
+      const targetClientId = document.getElementById("targetClientInput").value.trim();
+      const sendResult = document.getElementById("sendResult");
+
+      try {
+        const parsedData = JSON.parse(document.getElementById("payloadInput").value);
+        const response = await fetch(`${baseUrl}/api/send-data`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: targetClientId,
+            data: parsedData,
+          }),
+        });
+        const body = await response.json();
+        sendResult.textContent = `HTTP ${response.status}: ${JSON.stringify(body)}`;
+      } catch (err) {
+        sendResult.textContent = `Error: ${err.message}`;
+      }
+    }
+
+    connectBtn.addEventListener("click", connectSSE);
+    disconnectBtn.addEventListener("click", disconnectSSE);
+    document.getElementById("sendBtn").addEventListener("click", sendTestData);
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      logList.innerHTML = "";
+    });
+  </script>
+</body>
+</html>

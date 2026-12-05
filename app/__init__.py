@@ -1,0 +1,1 @@
+"""FastAPI SSE Service package."""
